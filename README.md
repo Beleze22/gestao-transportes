@@ -116,6 +116,8 @@ arquivo diz como aplicar.
 | `007_repasses.sql` | Cria `aliquotas_repasse` e `movimentos_entre_empresas`, a coluna `ordens_pagamento.aliquota_repasse`, as views `devidos_entre_empresas` e `saldo_entre_empresas`, e trava os campos que definem o repasse na ordem recebida | aplicada em 05/10/2026 |
 | `008_status_viagem_pg_cron.sql` | Ativa o `pg_cron` e agenda `marcar_viagens_realizadas()` de hora em hora: a passagem diária do status da viagem sai do agente e vai para o banco (FIX #18) | aplicada em 11/11/2026 |
 | `009_estacionamento.sql` | Cria `viagens.valor_estacionamento` (spec 05); `ordens_resumo` passa a somar frete + estacionamento, o que leva o estacionamento ao repasse; `trv_viagem_em_ordem` trava o campo em ordem fechada ou recebida | aplicada em 12/11/2026 |
+| `010_repasses_por_ordem.sql` | Liga repasse a ordem (`ordens_pagamento.repasse_id`), aceita repasse de valor zero, cria a função `registrar_repasse`, a view `repasses_pendentes` e a trigger `trv_ordem_repasse`; reescreve `trv_movimento_entre_empresas` (spec 05-repasses-por-ordem) | aplicada (data a confirmar) |
+| `010_repasses_por_ordem_backfill.sql` | Carga única: liga as ordens de out–nov/2026 aos repasses que zeraram o saldo. Parte (a) só leitura, parte (b) o update, conferido contra os números da (a) | aplicada, corte em 27/11/2026 (data a confirmar) |
 
 Duas ressalvas honestas sobre esse processo:
 
@@ -129,8 +131,12 @@ Duas ressalvas honestas sobre esse processo:
   recebida), sempre com `create or replace`. A versão que está no banco é a da migration mais
   alta — procurar a regra na 005 leva a uma versão antiga. O mesmo vale para
   `trv_viagem_em_ordem`, criada na 005 e reescrita na 006 (mensagens) e na 009
-  (estacionamento travado com o frete), e para a view `ordens_resumo`, criada na 005 e
-  reescrita na 009.
+  (estacionamento travado com o frete), para a view `ordens_resumo`, criada na 005 e
+  reescrita na 009, e para `trv_movimento_entre_empresas`, criada na 007 e reescrita na 010
+  (repasse de valor zero e trava do repasse que quitou ordens).
+- **A ordem tem duas triggers de trava, não uma.** Desde a 010, `trv_ordem_repasse` cuida
+  de `repasse_id` (só a função `registrar_repasse` grava, e ordem quitada não desfaz o
+  recebimento), ao lado de `trv_ordem_transicao`, que continua na versão da 007.
 
 ### Tarefa agendada no banco
 
