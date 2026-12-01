@@ -3,8 +3,9 @@
 // título, porque lado a lado não cabem — e o título já está na barra do topo, então aqui
 // ele aparece só no computador.
 //
-// `numeros` é uma lista de { rotulo, valor, destaque }. Com `destaque`, o número vem maior e
-// em verde-escuro: é o total, o que a pessoa procura primeiro.
+// `numeros` é uma lista de { rotulo, valor, destaque, detalhe }. Com `destaque`, o número vem
+// maior e em verde-escuro: é o total, o que a pessoa procura primeiro. `detalhe` é uma linha
+// pequena embaixo, explicando a conta (spec 05: "R$ 2.548,00 em 2 ordens, menos ...").
 export default function CabecalhoFinanceiro({ titulo, descricao, numeros = [] }) {
   return (
     <div className="mb-5 flex flex-col gap-4 md:flex-row md:items-end md:justify-between md:gap-6">
@@ -28,6 +29,9 @@ export default function CabecalhoFinanceiro({ titulo, descricao, numeros = [] })
                 }>
                 {n.valor}
               </dd>
+              {n.detalhe && (
+                <dd className="mt-0.5 text-[13px] text-muted-foreground">{n.detalhe}</dd>
+              )}
             </div>
           ))}
         </dl>

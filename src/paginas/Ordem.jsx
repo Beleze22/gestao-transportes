@@ -73,6 +73,10 @@ export default function Ordem() {
 
   const aberta = ordem.status === "aberta";
   const travada = !aberta;
+  // Spec 05: o repasse que quitou o devido desta ordem, quando já houve.
+  const repasse = ordem.repasse_id
+    ? ctx.movimentos.find((m) => m.id === ordem.repasse_id)
+    : null;
 
   const executar = async (acao) => {
     if (salvando) return;
@@ -302,6 +306,19 @@ export default function Ordem() {
             // atualização de um número que não muda mais só geraria ruído.
             atualizadaEm={new Date().toISOString()}
           />
+          {ordem.repasse_id && (
+            <p className="mt-2 text-sm">
+              <span className="font-semibold">
+                Repassada{repasse ? ` em ${dataCurta(repasse.data)}` : ""}
+              </span>
+              {repasse && Number(repasse.valor) === 0 && ", quitada com crédito"}.{" "}
+              <Link
+                to={`/financeiro/entre-empresas?repasse=${ordem.repasse_id}`}
+                className="underline underline-offset-4">
+                Ver o repasse
+              </Link>
+            </p>
+          )}
         </div>
       )}
 
@@ -346,7 +363,15 @@ export default function Ordem() {
           </>
         )}
 
-        {ordem.status === "recebida" && !ordem.legado && (
+        {/* Ordem já repassada não desfaz o recebimento: o banco recusa (critério 7 da spec
+            05), então a tela diz o caminho em vez de oferecer um botão que vai falhar. */}
+        {ordem.status === "recebida" && !ordem.legado && ordem.repasse_id && (
+          <p className="text-sm text-muted-foreground">
+            Para desfazer o recebimento, exclua antes o repasse desta ordem em Entre empresas.
+          </p>
+        )}
+
+        {ordem.status === "recebida" && !ordem.legado && !ordem.repasse_id && (
           <Button
             type="button"
             variant="outline"

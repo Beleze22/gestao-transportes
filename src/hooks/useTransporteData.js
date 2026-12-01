@@ -55,6 +55,9 @@ export default function useTransporteData() {
   const [movimentos, setMovimentos] = useState([]);
   const [devidos, setDevidos] = useState([]);
   const [saldoEntreEmpresas, setSaldoEntreEmpresas] = useState(0);
+  // Spec 05. Ordens recebidas com devido e sem repasse, direto da view do banco: a regra de
+  // "pendente" fica num lugar só, e o contador do menu sai daqui.
+  const [repassesPendentes, setRepassesPendentes] = useState([]);
 
   // `silencioso` evita o spinner de tela cheia do App.jsx. Sem ele, qualquer regravação
   // desmonta a árvore inteira: as Tabs são não-controladas e voltam para "Viagem", e os
@@ -62,7 +65,7 @@ export default function useTransporteData() {
   // mostrar o spinner.
   const buscarDados = async ({ silencioso = false } = {}) => {
     if (!silencioso) setLoading(true);
-    const [cli, mot, cam, cat, via, desp, ord, res, cfg, aliq, mov, dev, sal] = await Promise.all([
+    const [cli, mot, cam, cat, via, desp, ord, res, cfg, aliq, mov, dev, sal, pend] = await Promise.all([
       supabase.from("clientes").select("*"),
       supabase.from("motoristas").select("*"),
       supabase.from("caminhoes").select("*"),
@@ -76,6 +79,7 @@ export default function useTransporteData() {
       supabase.from("movimentos_entre_empresas").select("*").order("data", { ascending: false }),
       supabase.from("devidos_entre_empresas").select("*"),
       supabase.from("saldo_entre_empresas").select("saldo_tb_para_rohan").maybeSingle(),
+      supabase.from("repasses_pendentes").select("*"),
     ]);
     if (cli.data) setListaClientes(cli.data);
     if (mot.data) setListaMotoristas(mot.data);
@@ -96,6 +100,7 @@ export default function useTransporteData() {
     // `numeric` do Postgres pode chegar como string no JSON — e um saldo em string
     // compararia errado no `> 0` que decide quem deve a quem.
     if (sal.data) setSaldoEntreEmpresas(Number(sal.data.saldo_tb_para_rohan ?? 0));
+    if (pend.data) setRepassesPendentes(pend.data);
     if (!silencioso) setLoading(false);
   };
 
@@ -392,6 +397,34 @@ export default function useTransporteData() {
     await recarregar();
   };
 
+  // --- Repasses por ordem (spec 05) ---
+
+  // Tudo numa chamada só: a função confere as ordens, calcula o líquido e a direção, usa o
+  // crédito, cria o movimento e liga as ordens, na mesma transação. Duas escritas soltas
+  // daqui poderiam deixar um repasse sem ordens, ou ordens quitadas sem repasse.
+  const registrarRepasse = async ({ ordens, data, valor, observacao }) => {
+    const { data: id, error } = await supabase.rpc("registrar_repasse", {
+      ordens,
+      data,
+      valor,
+      observacao: observacao || null,
+    });
+    exigirSucesso(error);
+    await recarregar();
+    return id;
+  };
+
+  // Confirmar é dizer "conferi, continua igual": só a data muda. É essa data que o aviso de
+  // 35 dias usa (docs/specs/05-repasses-por-ordem.md, item 6 do banco).
+  const confirmarAliquotas = async (empresas) => {
+    const { error } = await supabase
+      .from("aliquotas_repasse")
+      .update({ atualizada_em: new Date().toISOString() })
+      .in("empresa", empresas);
+    exigirSucesso(error);
+    await recarregar();
+  };
+
   // `atualizada_em` vai junto, sempre: é essa data que o aviso de alíquota vencida usa, e
   // deixá-la para um default do banco faria uma correção de digitação parecer atualização.
   const salvarAliquota = async (empresa, aliquota) => {
@@ -421,5 +454,7 @@ export default function useTransporteData() {
     // Spec 03
     aliquotas, movimentos, devidos, saldoEntreEmpresas,
     salvarMovimento, editarMovimento, excluirMovimento, salvarAliquota,
+    // Spec 05
+    repassesPendentes, registrarRepasse, confirmarAliquotas,
   };
 }

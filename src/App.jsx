@@ -79,6 +79,10 @@ function App({ onSair }) {
     editarMovimento,
     excluirMovimento,
     salvarAliquota,
+    // Spec 05 — repasses por ordem.
+    repassesPendentes,
+    registrarRepasse,
+    confirmarAliquotas,
   } = useTransporteData();
 
   const [modal, setModal] = useState(null);
@@ -302,7 +306,12 @@ function App({ onSair }) {
     // `defaultOpen` só é lido na montagem; daí em diante o componente cuida do estado e
     // regrava o cookie a cada vez que o menu recolhe ou expande.
     <SidebarProvider defaultOpen={menuAbertoPorPadrao()}>
-      <MenuLateral onSair={onSair} />
+      {/* O contador do item "Entre empresas" (spec 05) vem daqui, porque o menu fica fora
+          do Outlet e não enxerga o contexto das telas. */}
+      <MenuLateral
+        onSair={onSair}
+        contadores={{ "/financeiro/entre-empresas": repassesPendentes.length }}
+      />
 
       <SidebarInset>
         <AreaConteudo>
@@ -353,6 +362,10 @@ function App({ onSair }) {
               editarMovimento,
               excluirMovimento,
               salvarAliquota,
+              // Spec 05
+              repassesPendentes,
+              registrarRepasse,
+              confirmarAliquotas,
             }}
           />
         </AreaConteudo>

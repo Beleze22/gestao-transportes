@@ -21,7 +21,9 @@ import { ITENS_FINANCEIRO, ITENS_LANCAMENTO, ITENS_RODAPE } from "@/lib/navegaca
 const ALTURA_ITEM =
   "h-12 md:h-11 gap-3.5 px-3 text-[15px] group-data-[collapsible=icon]:!size-11 [&>svg]:size-5";
 
-export default function MenuLateral({ onSair }) {
+// `contadores` é { rota: número }. Hoje só "Entre empresas" tem um: as ordens a repassar
+// (spec 05). Zero não aparece — um "0" ao lado do item só ocuparia o olho.
+export default function MenuLateral({ onSair, contadores = {} }) {
   const { pathname } = useLocation();
   const { isMobile, setOpenMobile, toggleSidebar, state } = useSidebar();
 
@@ -38,22 +40,38 @@ export default function MenuLateral({ onSair }) {
   // O ícone é usado como `item.icone` e não desestruturado: o eslint deste projeto não
   // conta uso em JSX, e um `const Icone = item.icone` viraria erro de variável não usada —
   // o mesmo falso positivo que o Dashboard tem (veja MELHORIAS.md).
-  const desenharItem = (item) => (
-    <SidebarMenuItem key={item.rota}>
-      {/* `tooltip` só aparece no modo recolhido e fora do celular — é a dica com o nome do
-          item que o critério 6 da spec 04 pede. */}
-      <SidebarMenuButton
-        asChild
-        isActive={estaAtivo(item.rota)}
-        tooltip={item.rotulo}
-        className={ALTURA_ITEM}>
-        <NavLink to={item.rota} onClick={fecharNoCelular}>
-          <item.icone aria-hidden="true" />
-          <span>{item.rotulo}</span>
-        </NavLink>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  );
+  const desenharItem = (item) => {
+    const contador = contadores[item.rota] ?? 0;
+    return (
+      <SidebarMenuItem key={item.rota}>
+        {/* `tooltip` só aparece no modo recolhido e fora do celular — é a dica com o nome do
+            item que o critério 6 da spec 04 pede. */}
+        <SidebarMenuButton
+          asChild
+          isActive={estaAtivo(item.rota)}
+          tooltip={item.rotulo}
+          className={ALTURA_ITEM}>
+          <NavLink to={item.rota} onClick={fecharNoCelular}>
+            <item.icone aria-hidden="true" />
+            <span>{item.rotulo}</span>
+            {/* Pílula dourada do protótipo. O número visível é escondido do leitor de tela e
+                substituído por uma frase, senão o link seria lido "Entre empresas 2". No modo
+                recolhido some junto com o rótulo. */}
+            {contador > 0 && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="ml-auto rounded-full bg-primary px-2 text-xs font-bold leading-5 tabular-nums text-primary-foreground group-data-[collapsible=icon]:hidden">
+                  {contador}
+                </span>
+                <span className="sr-only">, {contador} {contador === 1 ? "ordem" : "ordens"} a repassar</span>
+              </>
+            )}
+          </NavLink>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  };
 
   return (
     <Sidebar collapsible="icon">

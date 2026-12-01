@@ -54,6 +54,10 @@
   --color-status-recebida-foreground: var(--status-recebida-foreground);
   --color-status-vencida: var(--status-vencida);
   --color-status-vencida-foreground: var(--status-vencida-foreground);
+  /* Aviso que pede uma conferência, sem ser erro (spec 05, alíquota a confirmar). */
+  --color-aviso: var(--aviso);
+  --color-aviso-borda: var(--aviso-borda);
+  --color-aviso-foreground: var(--aviso-foreground);
 }
 
 :root {
@@ -113,6 +117,12 @@
   --status-recebida-foreground: var(--empresa-rohan-foreground);
   --status-vencida: oklch(0.916 0.031 28); /* #f7dcd8 */
   --status-vencida-foreground: oklch(0.418 0.144 30); /* #8a1f15 */
+
+  /* Spec 05: o aviso de alíquota a conferir, do protótipo EntreEmpresasV2. Não é a cor de
+     vencida (vermelha): nada está errado, só falta confirmar. */
+  --aviso: oklch(0.969 0.026 85); /* #fdf4e2 */
+  --aviso-borda: oklch(0.892 0.069 86); /* #f0d9a8 */
+  --aviso-foreground: oklch(0.388 0.081 78); /* #5c3e00 */
 }
 
 @layer base {
