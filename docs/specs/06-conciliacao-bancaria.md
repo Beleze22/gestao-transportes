@@ -1,0 +1,229 @@
+# Spec 06 — Conciliação bancária da Rohan (espelho do extrato do Inter)
+
+Rascunho para revisão (06/12/2026). Pré-requisito: Spec 05 aplicada.
+Protótipo: ainda não existe. Se a tela for aprovada pelo texto, o protótipo pode ser dispensado.
+
+## Problema
+
+O sistema sabe quanto a Rohan faturou, gastou e deve à TransBeleze, mas não sabe o que de fato
+passou pela conta. A conta da Rohan no Inter mistura frete da Rohan, frete da TransBeleze que
+caiu na conta errada e é repassado, adiantamentos à TransBeleze que voltam em boleto com juros,
+despesas pessoais pagas pela empresa e abastecimentos pagos por Pix a motoristas. Sem ligar
+cada linha do extrato a uma explicação, não dá para responder perguntas simples, como "a
+empresa aguenta uma retirada fixa de R$ 6 mil por mês?".
+
+A análise manual do extrato de 2026 (feita em planilha, fora do sistema) levou horas e ainda
+dependeu de suposições, porque o PDF não traz o pagador dos boletos nem diz o que é repasse,
+adiantamento ou retirada.
+
+## Escopo
+
+| Lado | Afetado? | O quê |
+| --- | --- | --- |
+| Supabase | Sim | Tabelas `extrato_lancamentos`, `categorias_financeiras` e `sincronizacoes_extrato`; travas; view `extrato_resumo_mensal` |
+| Sincronização | Sim (novo) | Função servidora que lê o extrato e o saldo da API do Inter e grava no banco. Onde ela mora é decidido no passo 0 |
+| Web | Sim | Tela "Conciliação" no grupo Financeiro, com o resumo do mês |
+| Agente | Não | Está pausado e não lê essas tabelas |
+
+Só a conta da Rohan. A TransBeleze não tem conta no Inter; a coluna `empresa` existe para
+seguir a convenção das outras tabelas, não para uso agora.
+
+Fica de fora: sugestão automática de categoria ou de vínculo (por regra ou por IA), pagador
+dos boletos pela API de cobrança, relatório de saúde financeira e importação de PDF pela tela.
+Esses itens estão em "Depois desta spec".
+
+## Passo 0 — Viabilidade (antes de qualquer código de tela)
+
+A API de extrato do Inter exige certificado de cliente (mTLS) e OAuth2 por client credentials,
+com escopo de leitura `extrato.read` (`GET /banking/v2/extrato` e `GET /banking/v2/saldo`). O
+certificado e o secret **não podem ir para `src/`** nem para variável `VITE_`.
+
+Há duas casas possíveis para a função, e uma prova curta decide:
+
+1. **Supabase Edge Function** (preferida, segue o CLAUDE.md). O Deno aceita certificado de
+   cliente por `Deno.createHttpClient({ cert, key })`, mas há relato antigo de a função não
+   existir no runtime hospedado do Supabase. A prova: uma função mínima que pega o token e lê
+   o saldo, publicada no projeto real.
+2. **Netlify Function** (plano B). Node aceita certificado de cliente sem nada especial, o
+   Netlify já publica a web e as variáveis sem `VITE_` ficam no servidor. Tem agendamento
+   próprio.
+
+O passo 0 também responde três perguntas sobre a API, que a migration depende:
+- o extrato traz um **identificador estável por lançamento**? Se não, a chave de unicidade é
+  um hash de (data, valor, descrição, posição no dia), com o risco descrito em Riscos;
+- qual o **maior período por chamada** (define o tamanho das janelas da carga inicial);
+- o extrato traz **nome e documento** da contraparte e o **nosso número** do boleto?
+
+Pelo CLAUDE.md, criar a Edge Function precisa de aprovação. O resultado do passo 0 vai para o
+fim desta spec antes de seguir.
+
+**Na integração do Inter**, criar já com leitura de extrato e saldo. Vale marcar também a
+leitura de cobranças, se o Inter oferecer separada de emissão: ela é o caminho para o pagador
+dos boletos na próxima spec. Nenhuma permissão de pagamento ou de envio de Pix.
+
+## Modelo
+
+- **Lançamento**: uma linha do extrato do Inter, com sinal (entrada positiva, saída negativa).
+  Os campos que vêm do banco são imutáveis depois de gravados.
+- **Explicação** de um lançamento: uma **categoria** (obrigatória para contar como explicado),
+  uma **justificativa** em texto livre (obrigatória em "Outros") e, opcionalmente, um
+  **vínculo** com o registro que já existe no sistema: a ordem recebida, a despesa ou o
+  movimento entre empresas.
+- **Sem explicação**: lançamento sem categoria. Não se grava status; ele é derivado.
+- **Conferência de saldo**: saldo antes da primeira linha + soma das linhas = saldo informado
+  pelo Inter na última sincronização. Se não bater, falta ou sobra linha no espelho.
+
+## Mudanças no Supabase
+
+Migration `agent/migrations/011_conciliacao_bancaria.sql`, aditiva, numa transação, com
+reversão comentada no fim.
+
+1. **`categorias_financeiras`**: `id`, `nome` (único), `grupo` (check), `ordem`, `ativa`.
+   Grupos: `Receita da operação`, `Custos da operação`, `Entre empresas`, `Retiradas`,
+   `Financiamentos e investimentos`, `Outros`. Carga inicial (a conferir com a usuária):
+
+   | Grupo | Categorias |
+   | --- | --- |
+   | Receita da operação | Frete recebido; Outras receitas |
+   | Custos da operação | Combustível; Motoristas e ajudantes; Manutenção e peças; Pedágio, estacionamento e rastreio; Seguros; Impostos e encargos; Contabilidade, banco e serviços; Cartão de crédito |
+   | Entre empresas | Repasse à TransBeleze; Repasse da TransBeleze; Empréstimo à TransBeleze; Retorno de empréstimo da TransBeleze; Reembolso de despesas da TransBeleze ; Pagamento de cartão gastos da TransBeleze ; Entrada para pagamento de cartão TransBeleze|
+   | Retiradas | Retirada da sócia; Contas pessoais pagas pela empresa |
+   | Financiamentos e investimentos | Consórcio; Empréstimos e financiamentos |
+   | Outros | Outros |
+
+2. **`extrato_lancamentos`**:
+   - do banco: `id`, `empresa` (default `Rohan`), `id_banco`, `data`, `valor` (≠ 0),
+     `tipo_banco`, `descricao_banco`, `contraparte`, `documento_contraparte`, `nosso_numero`,
+     `origem` (`api` ou `carga_inicial`), `importado_em`;
+   - da conciliação: `categoria_id` (FK), `justificativa`, `ordem_id`, `despesa_id`,
+     `movimento_id` (FKs com `on delete set null`), `conciliado_em`;
+   - único em (`empresa`, `id_banco`).
+3. **Trava `trv_extrato_lancamento`** (erros `TRV01`):
+   - campos do banco não mudam depois do insert;
+   - no máximo um vínculo por linha;
+   - `ordem_id` só em entrada, e a ordem precisa estar `recebida`;
+   - `despesa_id` só em saída;
+   - `movimento_id`: saída exige `de_empresa = 'Rohan'`; entrada exige `para_empresa = 'Rohan'`;
+   - categoria do grupo `Outros` exige justificativa;
+   - `conciliado_em` é preenchido pela trigger quando a categoria é gravada, e limpo quando ela sai.
+4. **`sincronizacoes_extrato`**: `id`, `iniciada_em`, `terminada_em`, `de`, `ate`,
+   `novas` (quantas linhas entraram), `saldo_banco`, `erro`, `disparo` (`manual` ou `agendado`).
+   É o que a tela usa para "Última sincronização" e para mostrar falha. Lição do FIX #18:
+   tarefa que para de rodar não pode falhar em silêncio.
+5. **View `extrato_resumo_mensal`**, `security_invoker = true`: por mês, grupo e categoria,
+   a soma e a quantidade, com `Sem explicação` como uma categoria à parte. A soma de um mês é a
+   variação do saldo nesse mês.
+6. **Acesso**: RLS ativo nas três tabelas, policy para `authenticated`. Para `extrato_lancamentos`,
+   `authenticated` recebe `select` e `update` só nas colunas da conciliação (grant por coluna);
+   insert e delete, só a função de sincronização. `categorias_financeiras`: select, insert e
+   update (desativar em vez de apagar). `sincronizacoes_extrato`: só select.
+
+**Impacto na web:** só a tela nova. **Impacto no agente:** nenhum.
+
+## Sincronização
+
+- Uma função servidora (Edge ou Netlify, conforme o passo 0) com cinco segredos:
+  client id, client secret, certificado (PEM), chave (PEM) e conta corrente.
+- Pega o token (escopo `extrato.read`), lê o extrato de **(última data importada − 3 dias)
+  até hoje** e grava com `on conflict do nothing`. A sobreposição de 3 dias pega lançamento que o
+  banco publica com atraso, sem duplicar.
+- Lê o saldo e grava em `sincronizacoes_extrato`, com o número de linhas novas ou o erro.
+- Disparo: botão "Sincronizar agora" na tela (exige sessão) e uma vez por dia pelo `pg_cron`.
+- **Carga inicial**: de 01/01/2026 até hoje, em janelas do tamanho que o passo 0 definir.
+  Se a API não alcançar o começo do ano, há o extrato já extraído do PDF em 06/12/2026,
+  conferido linha a linha pelo saldo. Ele é carregado uma vez por um script que lê o arquivo
+  de fora do repositório (`origem = 'carga_inicial'`). Dados reais não entram em commit.
+
+## Mudanças na web
+
+**Menu**: item "Conciliação" no grupo Financeiro, depois de "Entre empresas", com o número de
+lançamentos sem explicação. O comentário de `src/lib/navegacao.js` que diz que o menu está
+completo deixa de valer.
+
+**Cabeçalho**: título "Conciliação" e a frase "Extrato da conta da Rohan no Inter, com a
+explicação de cada entrada e saída". À direita: saldo no Inter, "Sem explicação: N (R$ X)" e
+"Sincronizado em dd/mm hh:mm", com o botão "Sincronizar agora". Se a última sincronização deu
+erro, faixa de alerta com o erro. Se a conferência de saldo não bate, faixa de alerta com a
+diferença.
+
+**Lista do mês** (seletor de mês; "Sem explicação" por padrão, ou "Todas"):
+- Colunas: data, contraparte (com o tipo do banco embaixo), valor (saída na cor `--despesa`),
+  categoria, justificativa, vínculo.
+- Categoria em Select agrupado por grupo. Justificativa curta na linha; abre Textarea para texto
+  longo.
+- "Ligar a…" abre um diálogo com candidatos por regra simples, sem IA: para entrada, ordens
+  recebidas pela Rohan com o mesmo valor e `recebida_em` a até 5 dias; para saída, despesas com
+  o mesmo valor e data a até 5 dias, e movimentos entre empresas do mesmo valor e data. Também
+  é possível buscar a ordem pelo número.
+- Ao categorizar, se houver outros lançamentos sem explicação da mesma contraparte, oferecer
+  "Usar <categoria> nos outros N lançamentos de <contraparte>", com o total antes de confirmar.
+  É o que torna viável categorizar 1.000 linhas por ano.
+
+**Resumo do mês** (cartão acima da lista): Receita da operação, Custos da operação, Resultado da
+operação, Entre empresas, Retiradas, Financiamentos e investimentos, Outros, Sem explicação e
+Variação do saldo, todos tirados de `extrato_resumo_mensal`. Com o mês todo explicado, esse
+cartão responde a pergunta da retirada.
+
+**Celular**: a lista vira cartões, com categoria e justificativa editáveis no cartão.
+
+## Critérios de aceite
+
+1. Passo 0 registrado no fim desta spec: onde a função roda e as respostas sobre identificador,
+   período e contraparte.
+2. Sincronizar duas vezes seguidas não cria nenhuma linha nova na segunda vez.
+3. Depois da carga de 2026, saldo em 31/12/2025 (R$ 8.692,04) + soma das linhas = saldo do Inter
+   na última sincronização, e a tela não mostra alerta de conferência.
+4. Update de qualquer campo do banco é recusado com `TRV01`, pela web e pela chave secreta.
+5. Vínculo inválido é recusado com `TRV01`: dois vínculos, ordem em saída, ordem não recebida,
+   despesa em entrada, movimento na direção errada. "Outros" sem justificativa também.
+6. Excluir a despesa, a ordem ou o movimento vinculado deixa a linha sem vínculo e mantém a
+   categoria e a justificativa.
+7. "Usar nos outros N" muda só linhas sem categoria da mesma contraparte, e o N mostrado antes de
+   confirmar é o número de linhas alteradas.
+8. Em cada mês, a soma do resumo é a variação do saldo do mês, e "Sem explicação" é igual à soma
+   das linhas sem categoria.
+9. Falha na sincronização (certificado vencido, por exemplo) aparece na tela com a mensagem, e
+   o registro fica em `sincronizacoes_extrato`.
+10. Sem sessão: `GET` nas três tabelas e na view devolve `[]`; o botão de sincronizar sem sessão
+    é recusado com 401.
+11. Nenhum segredo do Inter em `src/`, em variável `VITE_` ou no `dist/` (busca no build).
+12. No celular, a lista vira cartões editáveis.
+
+## Como testar e ordem de deploy
+
+1. Passo 0 e aprovação de onde a função mora.
+2. Rodar a 011. Ela é aditiva: nenhuma tela atual muda.
+3. Critérios 4 a 8 em SQL, dentro de `begin; … rollback;`.
+4. Publicar a função com os segredos e rodar a carga inicial. Critérios 2 e 3.
+5. Push na `stable` com a tela. Critérios 9 a 12 em produção.
+
+## Riscos e reversão
+
+| Risco | Consequência | Proteção |
+| --- | --- | --- |
+| API sem identificador por lançamento | Duas linhas iguais no mesmo dia viram uma, ou duplicam | Hash com a posição no dia; conferência de saldo (critério 3) acusa a diferença |
+| Certificado vence (o do Inter tem validade) | Sincronização para | Erro visível na tela (critério 9) |
+| Segredo no bundle | Qualquer um lê o extrato da empresa | Só leitura de extrato na integração; critério 11 |
+| Lançamento publicado com atraso pelo banco | Linha faltando | Sobreposição de 3 dias; conferência de saldo |
+| Categoria errada aplicada em massa | Resumo do mês errado | Total mostrado antes de confirmar; categoria pode ser trocada |
+
+**Reversão.** Web: revert do commit. Banco: script comentado no fim da 011, que remove a view,
+as triggers e as três tabelas. Função: despublicar e revogar a integração no Inter.
+
+## Depois desta spec
+
+- **07 — Sugestões.** Primeiro por regra, sem IA: a mesma contraparte ganha a última categoria
+  usada, e boletos que casam com o valor de uma ordem recebem o vínculo sugerido. Depois, sob
+  demanda, um botão "Pedir sugestões ao Claude": uma função servidora envia ao Claude os
+  lançamentos sem explicação, as justificativas já escritas e os candidatos de vínculo. As
+  sugestões vão para uma tabela própria, cada uma com o motivo, e só valem quando a usuária
+  aceita. A função não grava categoria nem vínculo direto. Entra aqui também o pagador dos
+  boletos pela API de cobrança, ligado pelo nosso número.
+- **08 — Leitura do mês.** Números calculados em SQL sobre `extrato_resumo_mensal`: resultado da
+  operação, retiradas, saldo entre empresas, quanto da TransBeleze está emprestado, reserva
+  comparada ao custo mensal e quanto sobra para retirada. Um texto curto do Claude explicando o
+  mês é opcional e gerado sob demanda. Os números nunca vêm do modelo.
+
+## Resultado do passo 0
+
+(a preencher)
