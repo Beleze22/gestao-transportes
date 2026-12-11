@@ -16,6 +16,16 @@ import { totaisPorEmpresa } from "@/lib/ordem";
 // A seleção vive aqui, por grupo, e é zerada quando a ação termina: depois de criar uma
 // ordem com quatro viagens, aquelas viagens saem da lista, e manter os ids marcados
 // deixaria o rodapé somando algo que não está mais na tela.
+//
+// Pelo mesmo motivo, só contam as marcadas que ainda estão no grupo (spec 07, regra 8). A
+// lista é trocada quando a página volta a ficar visível, e uma viagem marcada pode ter saído
+// dela nesse meio-tempo — foi para uma ordem pelo celular, por exemplo. Com a seleção crua,
+// contador, "marcar todas" e os ids enviados à ação contariam uma viagem fora da tela.
+function filtrarNoGrupo(guardadas, grupo) {
+  if (!guardadas) return new Set();
+  return new Set(grupo.viagens.filter((v) => guardadas.has(v.id)).map((v) => v.id));
+}
+
 export default function ListaAgrupadaPorCliente({ grupos, acoes, vazio }) {
   const [aberto, setAberto] = useState(() => new Set());
   const [selecao, setSelecao] = useState(() => new Map());
@@ -34,22 +44,22 @@ export default function ListaAgrupadaPorCliente({ grupos, acoes, vazio }) {
       return proximo;
     });
 
-  const idsSelecionados = (clienteId) => selecao.get(clienteId) ?? new Set();
+  const idsSelecionados = (grupo) => filtrarNoGrupo(selecao.get(grupo.clienteId), grupo);
 
-  const alternarViagem = (clienteId, viagemId) =>
+  const alternarViagem = (grupo, viagemId) =>
     setSelecao((prev) => {
       const proximo = new Map(prev);
-      const atual = new Set(proximo.get(clienteId) ?? []);
+      const atual = filtrarNoGrupo(proximo.get(grupo.clienteId), grupo);
       if (atual.has(viagemId)) atual.delete(viagemId);
       else atual.add(viagemId);
-      proximo.set(clienteId, atual);
+      proximo.set(grupo.clienteId, atual);
       return proximo;
     });
 
   const alternarTodas = (grupo) =>
     setSelecao((prev) => {
       const proximo = new Map(prev);
-      const atual = idsSelecionados(grupo.clienteId);
+      const atual = filtrarNoGrupo(proximo.get(grupo.clienteId), grupo);
       const todas = grupo.viagens.length > 0 && atual.size === grupo.viagens.length;
       proximo.set(grupo.clienteId, todas ? new Set() : new Set(grupo.viagens.map((v) => v.id)));
       return proximo;
@@ -66,7 +76,7 @@ export default function ListaAgrupadaPorCliente({ grupos, acoes, vazio }) {
     <div className="flex flex-col gap-3">
       {grupos.map((grupo) => {
         const estaAberto = aberto.has(grupo.clienteId);
-        const marcadas = idsSelecionados(grupo.clienteId);
+        const marcadas = idsSelecionados(grupo);
         const viagensMarcadas = grupo.viagens.filter((v) => marcadas.has(v.id));
         const totalMarcado = totaisPorEmpresa(viagensMarcadas).total;
 
@@ -132,7 +142,7 @@ export default function ListaAgrupadaPorCliente({ grupos, acoes, vazio }) {
                               className="accent-brand-gold"
                               aria-label={`Selecionar viagem #${v.id}`}
                               checked={marcadas.has(v.id)}
-                              onChange={() => alternarViagem(grupo.clienteId, v.id)}
+                              onChange={() => alternarViagem(grupo, v.id)}
                             />
                           </TableCell>
                           <TableCell className="tabular-nums">{dataCurta(v.data)}</TableCell>

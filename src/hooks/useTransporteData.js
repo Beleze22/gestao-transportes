@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { supabase } from "../supabaseClient";
 import {
   viagemVazia,
@@ -17,6 +18,12 @@ import {
 // perde clientes.nome/motoristas.nome e a tabela do Dashboard passa a mostrar "—".
 const SELECT_VIAGEM = `*, clientes(nome), motoristas(nome), caminhoes(placa)`;
 const SELECT_DESPESA = `*, categoriasdespesas(categoria)`;
+
+// Spec 07. Ao voltar para a página, só busca de novo se a última busca bem-sucedida tiver
+// mais que isto — alternar rápido entre abas não dispara as 14 consultas toda vez.
+const IDADE_MINIMA_MS = 60_000;
+// Id fixo: o sonner troca o aviso existente em vez de empilhar um novo a cada falha.
+const ID_AVISO_FALHA = "falha-ao-atualizar-dados";
 
 // Um update/delete barrado por RLS não vem como erro: o PostgREST responde 200 com
 // lista vazia e error null. Sem esta checagem o app diria "salvo!" sem ter salvo nada.
@@ -59,13 +66,88 @@ export default function useTransporteData() {
   // "pendente" fica num lugar só, e o contador do menu sai daqui.
   const [repassesPendentes, setRepassesPendentes] = useState([]);
 
+  // Spec 07. Hora da última busca aplicada (regra 2), número da busca mais recente
+  // (regra 6) e quantas estão no ar, para a busca automática não sair por cima de outra.
+  // Ficam em ref, e não em estado: nenhum deles aparece na tela.
+  const ultimaCargaRef = useRef(0);
+  const buscaMaisRecenteRef = useRef(0);
+  const buscasNoArRef = useRef(0);
+
+  // Toda alteração feita direto na lista (editar, cancelar, excluir, cadastrar sem refazer
+  // a busca) passa por aqui. Uma busca que já estava no ar leu o banco antes dessa
+  // gravação, e aplicar a resposta dela desfaria a alteração na tela. Ela é descartada; a
+  // próxima volta à página busca de novo, porque `ultimaCargaRef` não foi atualizado.
+  const descartarBuscasNoAr = () => {
+    buscaMaisRecenteRef.current += 1;
+  };
+
   // `silencioso` evita o spinner de tela cheia do App.jsx. Sem ele, qualquer regravação
   // desmonta a árvore inteira: as Tabs são não-controladas e voltam para "Viagem", e os
   // filtros do Dashboard (que são estado local dele) se perdem. Só a carga inicial deve
   // mostrar o spinner.
+  //
+  // A busca silenciosa (spec 07) é tudo ou nada: se uma das 14 consultas falha, nenhuma
+  // lista é trocada e aparece o aviso. Trocar só as que vieram misturaria listas novas e
+  // velhas — uma ordem nova sem o resumo dela, por exemplo. Devolve true se aplicou.
+  // A carga inicial continua como era (aplica o que vier, sem aviso).
   const buscarDados = async ({ silencioso = false } = {}) => {
+    const estaBusca = ++buscaMaisRecenteRef.current;
+    buscasNoArRef.current += 1;
+    try {
+      return await executarBusca(estaBusca, silencioso);
+    } finally {
+      buscasNoArRef.current -= 1;
+    }
+  };
+
+  const avisarFalha = () => {
+    toast.error(
+      "Não foi possível atualizar os dados. Os números na tela podem estar desatualizados.",
+      {
+        id: ID_AVISO_FALHA,
+        duration: Infinity,
+        action: {
+          label: "Tentar de novo",
+          onClick: () => buscarDados({ silencioso: true }),
+        },
+      },
+    );
+  };
+
+  const executarBusca = async (estaBusca, silencioso) => {
     if (!silencioso) setLoading(true);
-    const [cli, mot, cam, cat, via, desp, ord, res, cfg, aliq, mov, dev, sal, pend] = await Promise.all([
+    let resultados;
+    try {
+      resultados = await consultarTudo();
+    } catch (err) {
+      // O PostgREST devolve falha de rede em `error`, mas a renovação do token pode lançar.
+      if (!silencioso) throw err;
+      if (estaBusca === buscaMaisRecenteRef.current) avisarFalha();
+      return false;
+    }
+
+    // Regra 6: chegou depois de uma busca mais nova ter começado. Aplicar agora traria de
+    // volta o estado de antes — por exemplo, a busca automática ao voltar para a aba
+    // respondendo depois da recarga de uma gravação feita logo em seguida.
+    if (estaBusca !== buscaMaisRecenteRef.current) {
+      if (!silencioso) setLoading(false);
+      return false;
+    }
+
+    if (silencioso && resultados.some((r) => r.error)) {
+      avisarFalha();
+      return false;
+    }
+
+    aplicar(resultados);
+    ultimaCargaRef.current = Date.now();
+    toast.dismiss(ID_AVISO_FALHA);
+    if (!silencioso) setLoading(false);
+    return true;
+  };
+
+  const consultarTudo = () =>
+    Promise.all([
       supabase.from("clientes").select("*"),
       supabase.from("motoristas").select("*"),
       supabase.from("caminhoes").select("*"),
@@ -81,6 +163,8 @@ export default function useTransporteData() {
       supabase.from("saldo_entre_empresas").select("saldo_tb_para_rohan").maybeSingle(),
       supabase.from("repasses_pendentes").select("*"),
     ]);
+
+  const aplicar = ([cli, mot, cam, cat, via, desp, ord, res, cfg, aliq, mov, dev, sal, pend]) => {
     if (cli.data) setListaClientes(cli.data);
     if (mot.data) setListaMotoristas(mot.data);
     if (cam.data) setListaCaminhoes(cam.data);
@@ -101,7 +185,6 @@ export default function useTransporteData() {
     // compararia errado no `> 0` que decide quem deve a quem.
     if (sal.data) setSaldoEntreEmpresas(Number(sal.data.saldo_tb_para_rohan ?? 0));
     if (pend.data) setRepassesPendentes(pend.data);
-    if (!silencioso) setLoading(false);
   };
 
   // Toda ação de ordem termina recarregando: o total da ordem não é gravado (é a soma das
@@ -117,26 +200,51 @@ export default function useTransporteData() {
 
   // Substitui uma viagem na lista sem refazer a consulta — mantém o scroll da tabela,
   // os filtros e a aba atual.
-  const trocarViagemNaLista = (atualizada) =>
+  const trocarViagemNaLista = (atualizada) => {
+    descartarBuscasNoAr();
     setListaViagens((prev) => prev.map((v) => (v.id === atualizada.id ? atualizada : v)));
+  };
 
   useEffect(() => { buscarDados(); }, []);
+
+  // Spec 07. A página aberta por horas não fica sabendo do que mudou pelo celular, pelo
+  // Telegram ou pelo pg_cron. Busca de novo quando ela volta a ficar visível (tampa do
+  // notebook aberta, volta de outra aba) e quando a rede volta — nunca com a página à
+  // vista, para os dados não mudarem embaixo de quem está clicando. Trocar de tela não
+  // dispara nada (critério 9 da spec 04 continua valendo).
+  useEffect(() => {
+    const atualizarSeVelho = () => {
+      if (document.visibilityState !== "visible") return;
+      if (buscasNoArRef.current > 0) return;
+      if (Date.now() - ultimaCargaRef.current < IDADE_MINIMA_MS) return;
+      buscarDados({ silencioso: true });
+    };
+    document.addEventListener("visibilitychange", atualizarSeVelho);
+    window.addEventListener("online", atualizarSeVelho);
+    return () => {
+      document.removeEventListener("visibilitychange", atualizarSeVelho);
+      window.removeEventListener("online", atualizarSeVelho);
+    };
+  }, []);
 
   const adicionarCliente = async (nome) => {
     const { data, error } = await supabase.from("clientes").insert([{ nome }]).select();
     if (error) throw error;
+    descartarBuscasNoAr();
     setListaClientes((prev) => [...prev, data[0]]);
   };
 
   const adicionarMotorista = async (nome) => {
     const { data, error } = await supabase.from("motoristas").insert([{ nome }]).select();
     if (error) throw error;
+    descartarBuscasNoAr();
     setListaMotoristas((prev) => [...prev, data[0]]);
   };
 
   const adicionarCaminhao = async (placa, modelo) => {
     const { data, error } = await supabase.from("caminhoes").insert([{ placa, modelo }]).select();
     if (error) throw error;
+    descartarBuscasNoAr();
     setListaCaminhoes((prev) => [...prev, data[0]]);
   };
 
@@ -144,6 +252,7 @@ export default function useTransporteData() {
     const { data, error } = await supabase.from("categoriasdespesas").insert([{ categoria: nome }]).select();
     if (error) throw error;
     const nova = data[0];
+    descartarBuscasNoAr();
     setListaCategorias((prev) => [...prev, nova]);
     setDespesa((prev) => ({ ...prev, categoria: String(nova.id) }));
   };
@@ -218,6 +327,7 @@ export default function useTransporteData() {
         "Não foi possível excluir — a viagem pode já ter sido removida, ou o banco não permite esta operação.",
       );
     }
+    descartarBuscasNoAr();
     setListaViagens((prev) => prev.filter((v) => v.id !== id));
   };
 
@@ -234,8 +344,10 @@ export default function useTransporteData() {
 
   // --- Edição de despesas ---
 
-  const trocarDespesaNaLista = (atualizada) =>
+  const trocarDespesaNaLista = (atualizada) => {
+    descartarBuscasNoAr();
     setListaDespesas((prev) => prev.map((d) => (d.id === atualizada.id ? atualizada : d)));
+  };
 
   const handleAtualizarDespesa = async (id, formulario) => {
     validarDespesa(formulario);
@@ -259,6 +371,7 @@ export default function useTransporteData() {
         "Não foi possível excluir — a despesa pode já ter sido removida, ou o banco não permite esta operação.",
       );
     }
+    descartarBuscasNoAr();
     setListaDespesas((prev) => prev.filter((d) => d.id !== id));
   };
 
