@@ -587,6 +587,7 @@ export default function Dashboard({
                     cobrança vai para o Financeiro. */}
                 <TableHead className="hidden lg:table-cell">Situação</TableHead>
                 <TableHead className="text-right">Frete</TableHead>
+                <TableHead className="text-right">Pgto Motorista</TableHead>
                 <TableHead className="w-10 px-1">
                   <span className="sr-only">Ações</span>
                 </TableHead>
@@ -642,6 +643,12 @@ export default function Dashboard({
                       }`}>
                       <ValorViagem viagem={v} />
                     </TableCell>
+                    <TableCell
+                      className={`text-right font-medium tabular-nums whitespace-nowrap ${
+                        cancelada ? "line-through" : ""
+                      }`}>
+                      {v.valor_motorista != null ? brl(v.valor_motorista) : "—"}
+                    </TableCell>
                     <TableCell className="w-10 px-1 py-1">
                       <Button
                         variant="ghost"
@@ -677,6 +684,9 @@ export default function Dashboard({
                   <TableCell className="hidden lg:table-cell" />
                   <TableCell className="text-right tabular-nums whitespace-nowrap">
                     {brl(totalDiario)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums whitespace-nowrap">
+                    {brl(kpis.motoristas)}
                   </TableCell>
                   <TableCell className="w-10 px-1" />
                 </TableRow>
