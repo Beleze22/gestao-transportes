@@ -21,15 +21,15 @@ adiantamento ou retirada.
 | Lado | Afetado? | O quê |
 | --- | --- | --- |
 | Supabase | Sim | Tabelas `extrato_lancamentos`, `categorias_financeiras` e `sincronizacoes_extrato`; travas; view `extrato_resumo_mensal` |
-| Sincronização | Sim (novo) | Função servidora que lê o extrato e o saldo da API do Inter e grava no banco. Onde ela mora é decidido no passo 0 |
+| Sincronização | Sim (novo) | Edge Function do Supabase que lê o extrato e o saldo da API do Inter e grava no banco (decidido no passo 0) |
 | Web | Sim | Tela "Conciliação" no grupo Financeiro, com o resumo do mês |
 | Agente | Não | Está pausado e não lê essas tabelas |
 
 Só a conta da Rohan. A TransBeleze não tem conta no Inter; a coluna `empresa` existe para
 seguir a convenção das outras tabelas, não para uso agora.
 
-Fica de fora: sugestão automática de categoria ou de vínculo (por regra ou por IA), pagador
-dos boletos pela API de cobrança, relatório de saúde financeira e importação de PDF pela tela.
+Fica de fora: sugestão automática de categoria ou de vínculo (por regra ou por IA), relatório
+de saúde financeira e importação de PDF pela tela.
 Esses itens estão em "Depois desta spec".
 
 ## Passo 0 — Viabilidade (antes de qualquer código de tela)
@@ -57,9 +57,9 @@ O passo 0 também responde três perguntas sobre a API, que a migration depende:
 Pelo CLAUDE.md, criar a Edge Function precisa de aprovação. O resultado do passo 0 vai para o
 fim desta spec antes de seguir.
 
-**Na integração do Inter**, criar já com leitura de extrato e saldo. Vale marcar também a
-leitura de cobranças, se o Inter oferecer separada de emissão: ela é o caminho para o pagador
-dos boletos na próxima spec. Nenhuma permissão de pagamento ou de envio de Pix.
+**Na integração do Inter**, só leitura de extrato e saldo. Nenhuma permissão de pagamento ou
+de envio de Pix. O pagador dos boletos já vem no extrato, então a leitura de cobranças não é
+necessária.
 
 ## Modelo
 
@@ -122,17 +122,16 @@ reversão comentada no fim.
 
 ## Sincronização
 
-- Uma função servidora (Edge ou Netlify, conforme o passo 0) com cinco segredos:
-  client id, client secret, certificado (PEM), chave (PEM) e conta corrente.
+- Uma Edge Function do Supabase (decidido no passo 0), com cinco segredos: client id, client
+  secret, certificado e chave (PEM em base64) e conta corrente. O certificado vai por
+  `Deno.createHttpClient`.
 - Pega o token (escopo `extrato.read`), lê o extrato de **(última data importada − 3 dias)
   até hoje** e grava com `on conflict do nothing`. A sobreposição de 3 dias pega lançamento que o
   banco publica com atraso, sem duplicar.
 - Lê o saldo e grava em `sincronizacoes_extrato`, com o número de linhas novas ou o erro.
 - Disparo: botão "Sincronizar agora" na tela (exige sessão) e uma vez por dia pelo `pg_cron`.
-- **Carga inicial**: de 01/01/2026 até hoje, em janelas do tamanho que o passo 0 definir.
-  Se a API não alcançar o começo do ano, há o extrato já extraído do PDF em 06/12/2026,
-  conferido linha a linha pelo saldo. Ele é carregado uma vez por um script que lê o arquivo
-  de fora do repositório (`origem = 'carga_inicial'`). Dados reais não entram em commit.
+- **Carga inicial**: de 01/01/2026 até hoje, pela própria API, em janelas de até 89 dias
+  (4 chamadas para 2026). O passo 0 confirmou que a API alcança o começo do ano.
 
 ## Mudanças na web
 
@@ -201,7 +200,6 @@ cartão responde a pergunta da retirada.
 
 | Risco | Consequência | Proteção |
 | --- | --- | --- |
-| API sem identificador por lançamento | Duas linhas iguais no mesmo dia viram uma, ou duplicam | Hash com a posição no dia; conferência de saldo (critério 3) acusa a diferença |
 | Certificado vence (o do Inter tem validade) | Sincronização para | Erro visível na tela (critério 9) |
 | Segredo no bundle | Qualquer um lê o extrato da empresa | Só leitura de extrato na integração; critério 11 |
 | Lançamento publicado com atraso pelo banco | Linha faltando | Sobreposição de 3 dias; conferência de saldo |
@@ -217,8 +215,7 @@ as triggers e as três tabelas. Função: despublicar e revogar a integração n
   demanda, um botão "Pedir sugestões ao Claude": uma função servidora envia ao Claude os
   lançamentos sem explicação, as justificativas já escritas e os candidatos de vínculo. As
   sugestões vão para uma tabela própria, cada uma com o motivo, e só valem quando a usuária
-  aceita. A função não grava categoria nem vínculo direto. Entra aqui também o pagador dos
-  boletos pela API de cobrança, ligado pelo nosso número.
+  aceita. A função não grava categoria nem vínculo direto.
 - **08 — Leitura do mês.** Números calculados em SQL sobre `extrato_resumo_mensal`: resultado da
   operação, retiradas, saldo entre empresas, quanto da TransBeleze está emprestado, reserva
   comparada ao custo mensal e quanto sobra para retirada. Um texto curto do Claude explicando o
@@ -285,7 +282,7 @@ Na linha: `idTransacao`, `dataInclusao` (com hora), `dataTransacao`, `dataEfetiv
 `tipoTransacao`, `tipoOperacao` (`C`/`D`), `valor`, `titulo`, `descricao`, `numeroDocumento`.
 O `valor` vem como texto e sempre positivo: o sinal sai de `tipoOperacao`.
 
-**O que isso muda no resto da spec** (a decidir, nada foi alterado acima):
+**O que isso mudou no resto da spec** (aplicado em 17/12/2026):
 - O risco "API sem identificador por lançamento" deixa de existir.
 - O pagador dos boletos já vem no extrato. O item "pagador dos boletos pela API de cobrança"
   de "Depois desta spec" não é mais necessário, e a integração não precisa de leitura de
