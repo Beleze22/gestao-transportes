@@ -107,6 +107,38 @@ export function pendenciasDoExtrato(valores) {
   return { quantidade: valores.length, entradas, saidas };
 }
 
+// "Usar nos outros": a faixa de valor sugerida em volta da linha que acabou de ganhar
+// categoria, da metade ao dobro, em reais inteiros. A mesma contraparte costuma ter
+// lançamentos de naturezas diferentes em faixas diferentes (o motorista recebe ~R$ 400 de
+// combustível e mais de R$ 1.000 de pagamento), e a faixa separa um do outro. É só o ponto
+// de partida: o diálogo deixa editar e desmarcar linha a linha.
+export function faixaSugerida(valor) {
+  const v = Math.abs(Number(valor));
+  return { de: Math.floor(v / 2), ate: Math.ceil(v * 2) };
+}
+
+// Valor digitado num campo de faixa: "1.200", "1.200,50", "R$ 350" ou "350.5". Vazio quer
+// dizer "sem limite" e volta null; texto que não é número volta NaN, para a tela avisar.
+export function valorDigitado(texto) {
+  let s = String(texto ?? "").replace(/[^\d,.]/g, "");
+  if (s === "") return null;
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+// Para preencher o campo: 200 vira "200,00".
+export const valorParaCampo = (v) =>
+  v == null ? "" : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// O valor (em módulo: saída é negativa no banco) está dentro da faixa? Limite null não
+// limita.
+export function naFaixa(valor, de, ate) {
+  const v = Math.abs(Number(valor));
+  return (de == null || v >= de) && (ate == null || v <= ate);
+}
+
 // Diferença da conferência de saldo que merece aviso. Abaixo de meio centavo é
 // arredondamento.
 export const conferenciaNaoBate = (conferencia) =>

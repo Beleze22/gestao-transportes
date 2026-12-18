@@ -176,10 +176,15 @@ diferença.
   o mesmo valor e data a até 5 dias, e movimentos entre empresas do mesmo valor e data. Também
   é possível buscar a ordem pelo número.
 - Ao categorizar, se houver outros lançamentos sem explicação da mesma contraparte **e no mesmo
-  sentido** (saída com saída, entrada com entrada), oferecer "Usar <categoria> nos outros N
-  lançamentos de <contraparte>", com o total antes de confirmar. O sentido foi decidido em
-  17/12/2026: a mesma contraparte costuma ter categorias diferentes na ida e na volta (um
+  sentido** (saída com saída, entrada com entrada), oferecer "Usar <categoria> em outras
+  saídas (ou entradas) de <contraparte>", com o total antes de confirmar. O sentido foi decidido
+  em 17/12/2026: a mesma contraparte costuma ter categorias diferentes na ida e na volta (um
   repasse que sai e um reembolso que entra).
+- O diálogo tem uma **faixa de valor** editável, que começa da metade ao dobro do valor da linha
+  categorizada, e lista só as linhas dentro dela, com data, valor e uma caixa de seleção, todas
+  marcadas no início. Só as marcadas recebem a categoria. Decidido em 18/12/2026: o mesmo
+  motorista recebe combustível (R$ 300 a R$ 500) e pagamento (mais de R$ 1.000), e sem a faixa
+  uma categoria iria para as duas coisas.
   É o que torna viável categorizar 1.000 linhas por ano.
 
 **Resumo do mês** (cartão acima da lista): Receita da operação, Custos da operação, Resultado da
@@ -201,8 +206,9 @@ cartão responde a pergunta da retirada.
    despesa em entrada, movimento na direção errada. "Outros" sem justificativa também.
 6. Excluir a despesa, a ordem ou o movimento vinculado deixa a linha sem vínculo e mantém a
    categoria e a justificativa.
-7. "Usar nos outros N" muda só linhas sem categoria da mesma contraparte e do mesmo sentido, e o N mostrado antes de
-   confirmar é o número de linhas alteradas.
+7. "Usar em N" muda só linhas sem categoria da mesma contraparte, do mesmo sentido e marcadas
+   no diálogo (dentro da faixa de valor), e o N mostrado antes de confirmar é o número de linhas
+   alteradas.
 8. Em cada mês, a soma do resumo é a variação do saldo do mês, e "Sem explicação" é igual à soma
    das linhas sem categoria.
 9. Falha na sincronização (certificado vencido, por exemplo) aparece na tela com a mensagem, e

@@ -100,18 +100,21 @@ export default function useConciliacao(mes, onMudou) {
   }, [depoisDeGravar]);
 
   // As outras linhas sem explicação da mesma contraparte e do mesmo sentido (saída com
-  // saída, entrada com entrada), em qualquer mês. É a prévia do "Usar nos outros N": o N
-  // mostrado é o tamanho desta lista (critério 7). O sentido conta porque a mesma pessoa
-  // costuma ter categorias diferentes na ida e na volta.
+  // saída, entrada com entrada), em qualquer mês, da mais recente para a mais antiga. É a
+  // prévia do "Usar nos outros": o diálogo filtra por faixa de valor e deixa desmarcar, e o
+  // N do botão é o número de linhas marcadas (critério 7). O sentido conta porque a mesma
+  // pessoa costuma ter categorias diferentes na ida e na volta.
   const outrasSemExplicacao = useCallback(async (lancamento) => {
     if (!lancamento.contraparte) return [];
     const consulta = supabase
       .from("extrato_lancamentos")
-      .select("id, valor")
+      .select("id, valor, data")
       .eq("empresa", lancamento.empresa)
       .eq("contraparte", lancamento.contraparte)
       .is("categoria_id", null)
-      .neq("id", lancamento.id);
+      .neq("id", lancamento.id)
+      .order("data", { ascending: false })
+      .order("id", { ascending: false });
     const { data, error } = await (Number(lancamento.valor) > 0
       ? consulta.gt("valor", 0)
       : consulta.lt("valor", 0));
@@ -119,7 +122,7 @@ export default function useConciliacao(mes, onMudou) {
     return data;
   }, []);
 
-  // Grava a categoria só nas linhas da prévia que AINDA estão sem categoria: se alguém
+  // Grava a categoria só nas linhas marcadas que AINDA estão sem categoria: se alguém
   // explicou uma delas no meio-tempo, ela não é sobrescrita. Devolve quantas mudaram.
   const usarNosOutros = useCallback(async (ids, categoriaId) => {
     const { data, error } = await supabase

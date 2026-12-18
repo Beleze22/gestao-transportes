@@ -107,7 +107,10 @@ export default function Conciliacao() {
     try {
       const linhas = await c.outrasSemExplicacao(lancamento);
       if (linhas.length) {
-        setModal({ tipo: "outros", proposta: { categoria, contraparte: lancamento.contraparte, linhas } });
+        setModal({
+          tipo: "outros",
+          proposta: { categoria, contraparte: lancamento.contraparte, valorBase: lancamento.valor, linhas },
+        });
       }
     } catch (err) {
       toast.error(err.message);
@@ -139,17 +142,18 @@ export default function Conciliacao() {
     }
   };
 
-  const onUsarNosOutros = async () => {
-    const { categoria, linhas } = modal.proposta;
+  // `ids` são as linhas que ficaram marcadas no diálogo, dentro da faixa de valor.
+  const onUsarNosOutros = async (ids) => {
+    const { categoria } = modal.proposta;
     try {
-      const alteradas = await c.usarNosOutros(linhas.map((l) => l.id), categoria.id);
+      const alteradas = await c.usarNosOutros(ids, categoria.id);
       setModal(null);
       // Se alguém explicou uma das linhas no meio-tempo, ela não foi sobrescrita: o número
       // muda, e a tela diz.
       toast.success(
-        alteradas === linhas.length
+        alteradas === ids.length
           ? `${categoria.nome} aplicada em ${alteradas} ${alteradas === 1 ? "lançamento" : "lançamentos"}.`
-          : `${categoria.nome} aplicada em ${alteradas} de ${linhas.length}: os outros já tinham categoria.`,
+          : `${categoria.nome} aplicada em ${alteradas} de ${ids.length}: os outros já tinham categoria.`,
       );
     } catch (err) {
       toast.error(err.message);
