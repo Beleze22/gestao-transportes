@@ -21,8 +21,9 @@ import { ITENS_FINANCEIRO, ITENS_LANCAMENTO, ITENS_RODAPE } from "@/lib/navegaca
 const ALTURA_ITEM =
   "h-12 md:h-11 gap-3.5 px-3 text-[15px] group-data-[collapsible=icon]:!size-11 [&>svg]:size-5";
 
-// `contadores` é { rota: número }. Hoje só "Entre empresas" tem um: as ordens a repassar
-// (spec 05). Zero não aparece — um "0" ao lado do item só ocuparia o olho.
+// `contadores` é { rota: número }: as ordens a repassar em "Entre empresas" (spec 05) e os
+// lançamentos sem explicação em "Conciliação" (spec 06). Zero não aparece — um "0" ao lado
+// do item só ocuparia o olho. O texto para o leitor de tela vem do item (navegacao.js).
 export default function MenuLateral({ onSair, contadores = {} }) {
   const { pathname } = useLocation();
   const { isMobile, setOpenMobile, toggleSidebar, state } = useSidebar();
@@ -64,7 +65,9 @@ export default function MenuLateral({ onSair, contadores = {} }) {
                   className="ml-auto rounded-full bg-primary px-2 text-xs font-bold leading-5 tabular-nums text-primary-foreground group-data-[collapsible=icon]:hidden">
                   {contador}
                 </span>
-                <span className="sr-only">, {contador} {contador === 1 ? "ordem" : "ordens"} a repassar</span>
+                <span className="sr-only">
+                  , {contador} {item.contador?.[contador === 1 ? 0 : 1] ?? ""}
+                </span>
               </>
             )}
           </NavLink>

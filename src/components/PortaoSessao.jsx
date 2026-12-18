@@ -10,6 +10,7 @@ import Ordens from "@/paginas/Ordens";
 import Ordem from "@/paginas/Ordem";
 import Legado from "@/paginas/Legado";
 import EntreEmpresas from "@/paginas/EntreEmpresas";
+import Conciliacao from "@/paginas/Conciliacao";
 import Aliquotas from "@/paginas/Aliquotas";
 import { ROTA_INICIAL } from "@/lib/navegacao";
 
@@ -67,6 +68,7 @@ export default function PortaoSessao() {
           <Route path="/financeiro/ordens/:id" element={<Ordem />} />
           <Route path="/financeiro/legado" element={<Legado />} />
           <Route path="/financeiro/entre-empresas" element={<EntreEmpresas />} />
+          <Route path="/financeiro/conciliacao" element={<Conciliacao />} />
           <Route path="/configuracoes/aliquotas" element={<Aliquotas />} />
           {/* A raiz e qualquer endereço desconhecido caem na tarefa mais comum do dia. */}
           <Route path="*" element={<Navigate to={ROTA_INICIAL} replace />} />

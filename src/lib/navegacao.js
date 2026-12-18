@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, ChartColumn, ClipboardList, FileText, History, Percent, Receipt, Truck,
+  ArrowLeftRight, ChartColumn, ClipboardList, FileText, History, Landmark, Percent, Receipt, Truck,
 } from "lucide-react";
 
 export const ROTA_INICIAL = "/viagens/nova";
@@ -12,7 +12,10 @@ export const ROTA_INICIAL = "/viagens/nova";
 // pelo nome: o `path` do SVG de cada item foi casado contra o pacote lucide.
 //
 // Itens de telas que ainda não existem NÃO entram aqui — a spec 04 não admite link morto.
-// Com a spec 03 o menu fica completo: nada mais está previsto.
+// A spec 06 acrescentou Conciliação, depois de Entre empresas.
+//
+// `contador` é o que o leitor de tela fala depois do número da pílula, no singular e no
+// plural ("2 ordens a repassar"). O número em si vem do App, em `contadores`.
 export const ITENS_MENU = [
   { rota: ROTA_INICIAL, rotulo: "Nova viagem", icone: Truck },
   { rota: "/despesas/nova", rotulo: "Nova despesa", icone: Receipt },
@@ -20,7 +23,16 @@ export const ITENS_MENU = [
   { grupo: "Financeiro", rota: "/financeiro/a-faturar", rotulo: "A faturar", icone: ClipboardList },
   { grupo: "Financeiro", rota: "/financeiro/ordens", rotulo: "Ordens", icone: FileText },
   { grupo: "Financeiro", rota: "/financeiro/legado", rotulo: "Legado a conferir", icone: History },
-  { grupo: "Financeiro", rota: "/financeiro/entre-empresas", rotulo: "Entre empresas", icone: ArrowLeftRight },
+  {
+    grupo: "Financeiro", rota: "/financeiro/entre-empresas", rotulo: "Entre empresas", icone: ArrowLeftRight,
+    contador: ["ordem a repassar", "ordens a repassar"],
+  },
+  // Spec 06. O ícone não vem do protótipo (a tela foi aprovada sem protótipo): é o prédio de
+  // banco do lucide, para o extrato bancário.
+  {
+    grupo: "Financeiro", rota: "/financeiro/conciliacao", rotulo: "Conciliação", icone: Landmark,
+    contador: ["lançamento sem explicação", "lançamentos sem explicação"],
+  },
   // Alíquotas fica no RODAPÉ do menu, acima do Sair: é configuração, consultada uma vez por
   // mês, não um lugar de trabalho diário (docs/design.md e a tabela da spec 04).
   { grupo: "rodape", rota: "/configuracoes/aliquotas", rotulo: "Alíquotas", icone: Percent },

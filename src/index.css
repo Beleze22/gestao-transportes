@@ -33,6 +33,7 @@
   --color-chart-5: var(--chart-5);
   --color-brand-green: var(--brand-green);
   --color-brand-gold: var(--brand-gold);
+  --color-despesa: var(--despesa);
   /* O componente Sidebar do shadcn lê estas seis. As --sidebar-primary* que a CLI
      também escreve ficaram de fora: nenhuma linha de sidebar.jsx as usa. */
   --color-sidebar: var(--sidebar);
@@ -117,6 +118,10 @@
   --status-recebida-foreground: var(--empresa-rohan-foreground);
   --status-vencida: oklch(0.916 0.031 28); /* #f7dcd8 */
   --status-vencida-foreground: oklch(0.418 0.144 30); /* #8a1f15 */
+
+  /* Saídas de dinheiro em valores (docs/design.md). Spec 06: os valores negativos da
+     Conciliação. */
+  --despesa: oklch(0.480 0.135 28); /* #9e3a31 */
 
   /* Spec 05: o aviso de alíquota a conferir, do protótipo EntreEmpresasV2. Não é a cor de
      vencida (vermelha): nada está errado, só falta confirmar. */

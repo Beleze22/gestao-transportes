@@ -36,10 +36,21 @@ agente de IA que entende mensagens em linguagem natural, inclusive áudio.
 | **Netlify** | App React em `src/`, publicado em `beleze-transportes.netlify.app` |
 | **Railway** | Agente do Telegram em `agent/`, container Node 22 (serviço `transporte-agent`) |
 | **Supabase** | Postgres — o único lugar onde existe estado |
+| **Supabase Edge Function** | `sincronizar-extrato` (spec 06): lê o extrato da Rohan na API do Inter e grava em `extrato_lancamentos`. Código em `supabase/functions/sincronizar-extrato/` |
 
 **Não há backend entre o navegador e o banco.** O app web chama o PostgREST direto, do
 navegador, com a chave publishable. É por isso que a segurança depende inteiramente do login do
 Supabase Auth mais as policies de RLS — veja [Acesso aos dados](#acesso-aos-dados).
+
+A única exceção é a Edge Function `sincronizar-extrato`, porque falar com o Inter exige o
+certificado de cliente e o client secret, que não podem ir para o navegador. Ela é chamada pelo
+botão "Sincronizar agora" da tela de Conciliação e uma vez por dia pelo `pg_cron` (migration
+012), só lê o banco do Inter (a integração tem só os escopos de extrato e saldo) e grava com a
+chave secreta. Os segredos ficam em **Edge Functions > Secrets** no painel do Supabase:
+`INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CONTA`, `INTER_CERT_B64`, `INTER_KEY_B64`
+(certificado e chave em base64) e `EXTRATO_SEGREDO_AGENDAMENTO` (o segredo que o `pg_cron`
+manda; o mesmo valor fica no Vault). `SUPABASE_URL`, `SUPABASE_ANON_KEY` e
+`SUPABASE_SERVICE_ROLE_KEY` o Supabase injeta sozinho.
 
 ---
 
@@ -84,6 +95,11 @@ Push na branch `stable` dispara os dois deploys:
   `transporte-agent / production`.
 - **Netlify** roda o build do Vite e publica `dist/`.
 
+**A Edge Function não sobe com o push.** O Supabase CLI não é usado aqui: ela é publicada à mão
+pelo painel (Edge Functions > a função > Code), colando os dois arquivos de
+`supabase/functions/sincronizar-extrato/`, com **Verify JWT desligado** (a função confere a
+sessão por conta própria). O roteiro está em `docs/verificacoes/011-conciliacao-deploy.md`.
+
 **Quase nenhuma configuração de infraestrutura está neste repositório.** Não existe
 `netlify.toml`, `railway.json`, `Procfile` nem workflow do GitHub Actions. Comando de build,
 variáveis de ambiente, domínio e política de restart vivem apenas nos painéis do Railway e do
@@ -118,6 +134,8 @@ arquivo diz como aplicar.
 | `009_estacionamento.sql` | Cria `viagens.valor_estacionamento` (spec 05); `ordens_resumo` passa a somar frete + estacionamento, o que leva o estacionamento ao repasse; `trv_viagem_em_ordem` trava o campo em ordem fechada ou recebida | aplicada em 12/11/2026 |
 | `010_repasses_por_ordem.sql` | Liga repasse a ordem (`ordens_pagamento.repasse_id`), aceita repasse de valor zero, cria a função `registrar_repasse`, a view `repasses_pendentes` e a trigger `trv_ordem_repasse`; reescreve `trv_movimento_entre_empresas` (spec 05-repasses-por-ordem) | aplicada (data a confirmar) |
 | `010_repasses_por_ordem_backfill.sql` | Carga única: liga as ordens de out–nov/2026 aos repasses que zeraram o saldo. Parte (a) só leitura, parte (b) o update, conferido contra os números da (a) | aplicada, corte em 27/11/2026 (data a confirmar) |
+| `011_conciliacao_bancaria.sql` | Spec 06. Cria `categorias_financeiras`, `extrato_lancamentos` e `sincronizacoes_extrato`, o saldo de partida em `configuracao_financeira`, as views `extrato_resumo_mensal` e `extrato_conferencia` e as triggers `trv_extrato_lancamento` (dados do banco imutáveis, vínculo válido, Outros com justificativa) e `trv_ordem_extrato` (não desfaz o recebimento de ordem ligada a lançamento) | pendente |
+| `012_agendar_sincronizacao_extrato.sql` | Ativa o `pg_net` e agenda a chamada diária da Edge Function `sincronizar-extrato` no `pg_cron`, lendo a URL e o segredo do Vault. Exige a função publicada e os dois segredos do Vault criados antes | pendente |
 
 Duas ressalvas honestas sobre esse processo:
 
@@ -161,6 +179,9 @@ em tabela nenhuma.
 |---|---|
 | `viagens`, `despesas`, `clientes`, `motoristas`, `caminhoes`, `categoriasdespesas` | gerente logado (papel `authenticated`, policy "gerentes autenticados") e o agente |
 | `motoristas_apelidos`, `conversas`, `config_notificacoes` | só o agente — sem policy nenhuma, e a web não as usa |
+| `categorias_financeiras` | gerente logado (lê e cadastra) |
+| `extrato_lancamentos` | gerente logado lê e explica (categoria, justificativa, vínculo); só a Edge Function insere, e a trigger `trv_extrato_lancamento` recusa mudança nos campos que vêm do banco |
+| `sincronizacoes_extrato` | gerente logado lê; só a Edge Function grava |
 
 A policy das seis é `for all to authenticated using (true) with check (true)`: todos os gerentes
 veem e editam tudo, porque não há perfis diferentes. Ela foi criada pela migration 004, que
@@ -226,6 +247,12 @@ Edge Functions só ganhariam sentido aqui se a validação precisasse morar no s
 vive no cliente (`src/lib/viagem.js`, `src/lib/despesa.js`) e no agente
 (`agent/src/services/referencias.js`).
 
+A sincronização do extrato (spec 06) foi para uma Edge Function porque não tem nenhum dos três
+impedimentos: quem chama espera a resposta (o trabalho termina antes do 200), não guarda nada
+em memória (a repetição é barrada pela chave única `(empresa, id_banco)` no banco) e o
+agendamento é o `pg_cron` chamando a função por HTTP. A conexão com o Inter usa
+`Deno.createHttpClient` com o certificado; `node:https` foi testado e o Inter recusou o token.
+
 ---
 
 ## Testes
@@ -261,6 +288,12 @@ O lint acusa 4 erros pré-existentes, todos falsos positivos de configuração �
   `w-[--sidebar-width]` — forma que o Tailwind 4 traduz para `width:--sidebar-width`, uma
   declaração inválida que o navegador joga fora. O sintoma é o menu aparecer **sem largura
   nenhuma**. Regerar o arquivo pela CLI traz o problema de volta.
+- **O certificado do Inter vence em 17/12/2027.** Depois disso a sincronização falha com a
+  mensagem de credencial recusada na tela de Conciliação. Gere outro no Internet Banking do
+  Inter e troque `INTER_CERT_B64` e `INTER_KEY_B64` nos Secrets das Edge Functions.
+- **A URL de uma Edge Function é o nome com que ela foi criada.** Renomear no painel não muda o
+  endereço (a prova da spec 06 foi criada como `super-responder` e continuou nessa URL). Crie a
+  função já com o nome `sincronizar-extrato`, que é o que a tela e a migration 012 chamam.
 - **A URL pública do serviço no Railway não está registrada em lugar nenhum.** Ela aparece na
   resposta do `getWebhookInfo` do Telegram e no painel. Sem ela não dá para bater no `/health`
   nem nos endpoints `/test`.

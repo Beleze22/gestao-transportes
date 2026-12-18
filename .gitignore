@@ -24,7 +24,8 @@ dist-ssr
 src/senha.txt
 *.txt
 
-# Certificado e chave de integração bancária (Inter)
+# Certificado, chave e credenciais da integração bancária (Inter)
+credenciais.env
 *.crt
 *.key
 *.pem

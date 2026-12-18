@@ -65,6 +65,9 @@ export default function useTransporteData() {
   // Spec 05. Ordens recebidas com devido e sem repasse, direto da view do banco: a regra de
   // "pendente" fica num lugar só, e o contador do menu sai daqui.
   const [repassesPendentes, setRepassesPendentes] = useState([]);
+  // Spec 06. Só o número de lançamentos do extrato sem explicação, para o contador do menu.
+  // O extrato em si é carregado pela tela Conciliação (useConciliacao), um mês por vez.
+  const [semExplicacao, setSemExplicacao] = useState(0);
 
   // Spec 07. Hora da última busca aplicada (regra 2), número da busca mais recente
   // (regra 6) e quantas estão no ar, para a busca automática não sair por cima de outra.
@@ -140,6 +143,7 @@ export default function useTransporteData() {
     }
 
     aplicar(resultados);
+    contarSemExplicacao();
     ultimaCargaRef.current = Date.now();
     toast.dismiss(ID_AVISO_FALHA);
     if (!silencioso) setLoading(false);
@@ -185,6 +189,17 @@ export default function useTransporteData() {
     // compararia errado no `> 0` que decide quem deve a quem.
     if (sal.data) setSaldoEntreEmpresas(Number(sal.data.saldo_tb_para_rohan ?? 0));
     if (pend.data) setRepassesPendentes(pend.data);
+  };
+
+  // Spec 06. Fora do "tudo ou nada" da busca de propósito: é só o contador do menu, e uma
+  // falha aqui (a migration 011 ainda não aplicada, por exemplo) não pode derrubar o aviso
+  // de dados desatualizados nas outras telas. Falhou, o contador some.
+  const contarSemExplicacao = async () => {
+    const { count, error } = await supabase
+      .from("extrato_lancamentos")
+      .select("id", { count: "exact", head: true })
+      .is("categoria_id", null);
+    setSemExplicacao(error ? 0 : count ?? 0);
   };
 
   // Toda ação de ordem termina recarregando: o total da ordem não é gravado (é a soma das
@@ -569,5 +584,7 @@ export default function useTransporteData() {
     salvarMovimento, editarMovimento, excluirMovimento, salvarAliquota,
     // Spec 05
     repassesPendentes, registrarRepasse, confirmarAliquotas,
+    // Spec 06
+    semExplicacao, atualizarContadorConciliacao: contarSemExplicacao,
   };
 }

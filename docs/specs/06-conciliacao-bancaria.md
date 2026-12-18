@@ -80,21 +80,22 @@ reversão comentada no fim.
 
 1. **`categorias_financeiras`**: `id`, `nome` (único), `grupo` (check), `ordem`, `ativa`.
    Grupos: `Receita da operação`, `Custos da operação`, `Entre empresas`, `Retiradas`,
-   `Financiamentos e investimentos`, `Outros`. Carga inicial (a conferir com a usuária):
+   `Financiamentos e investimentos`, `Outros`. Carga inicial (conferida em 17/12/2026):
 
    | Grupo | Categorias |
    | --- | --- |
    | Receita da operação | Frete recebido; Outras receitas |
    | Custos da operação | Combustível; Motoristas e ajudantes; Manutenção e peças; Pedágio, estacionamento e rastreio; Seguros; Impostos e encargos; Contabilidade, banco e serviços; Cartão de crédito |
-   | Entre empresas | Repasse à TransBeleze; Repasse da TransBeleze; Empréstimo à TransBeleze; Retorno de empréstimo da TransBeleze; Reembolso de despesas da TransBeleze ; Pagamento de cartão gastos da TransBeleze ; Entrada para pagamento de cartão TransBeleze|
+   | Entre empresas | Repasse à TransBeleze; Repasse da TransBeleze; Empréstimo à TransBeleze; Retorno de empréstimo da TransBeleze; Reembolso de despesas da TransBeleze; Pagamento de cartão gastos da TransBeleze; Entrada para pagamento de cartão TransBeleze |
    | Retiradas | Retirada da sócia; Contas pessoais pagas pela empresa |
    | Financiamentos e investimentos | Consórcio; Empréstimos e financiamentos |
    | Outros | Outros |
 
 2. **`extrato_lancamentos`**:
-   - do banco: `id`, `empresa` (default `Rohan`), `id_banco`, `data`, `valor` (≠ 0),
+   - do banco: `id`, `empresa` (default `Rohan`), `id_banco`, `data` (a de efetivação no
+     Inter, quando o dinheiro mexeu no saldo), `valor` (≠ 0),
      `tipo_banco`, `descricao_banco`, `contraparte`, `documento_contraparte`, `nosso_numero`,
-     `origem` (`api` ou `carga_inicial`), `importado_em`;
+     `importado_em`. Toda linha vem da API (passo 0), então não há coluna de origem;
    - da conciliação: `categoria_id` (FK), `justificativa`, `ordem_id`, `despesa_id`,
      `movimento_id` (FKs com `on delete set null`), `conciliado_em`;
    - único em (`empresa`, `id_banco`).
@@ -114,9 +115,24 @@ reversão comentada no fim.
    a soma e a quantidade, com `Sem explicação` como uma categoria à parte. A soma de um mês é a
    variação do saldo nesse mês.
 6. **Acesso**: RLS ativo nas três tabelas, policy para `authenticated`. Para `extrato_lancamentos`,
-   `authenticated` recebe `select` e `update` só nas colunas da conciliação (grant por coluna);
-   insert e delete, só a função de sincronização. `categorias_financeiras`: select, insert e
-   update (desativar em vez de apagar). `sincronizacoes_extrato`: só select.
+   `authenticated` recebe `select` e `update`; insert e delete, só a função de sincronização.
+   Não há grant por coluna (decisão de 17/12/2026): com ele, o Postgres recusaria a web com
+   `42501` antes da trava, e o critério 4 pede `TRV01` com mensagem legível. Quem protege os
+   campos do banco é a trava do item 3, que vale também para a chave secreta.
+   `categorias_financeiras`: select, insert e update (desativar em vez de apagar).
+   `sincronizacoes_extrato`: só select.
+7. **Saldo de partida** (decisão de 17/12/2026): `configuracao_financeira` ganha
+   `extrato_inicio` (01/01/2026) e `extrato_saldo_inicial` (R$ 8.692,04, o saldo de
+   31/12/2025). A view **`extrato_conferencia`**, `security_invoker = true`, devolve o saldo de
+   partida, a soma das linhas, o saldo do Inter na última sincronização bem-sucedida e a
+   diferença. É ela que a tela usa para o alerta de conferência.
+8. **Ordem ligada não deixa de ser recebida** (decisão de 17/12/2026): trigger nova
+   `trv_ordem_extrato` em `ordens_pagamento`, ao lado das duas que existem e sem mexer nelas.
+   Recusa com `TRV01` desfazer o recebimento de ordem ligada a um lançamento do extrato.
+
+Migration `agent/migrations/012_agendar_sincronizacao_extrato.sql`, à parte porque depende da
+função publicada e de um segredo no Vault: ativa o `pg_net` e agenda a chamada diária da
+função pelo `pg_cron`.
 
 **Impacto na web:** só a tela nova. **Impacto no agente:** nenhum.
 
@@ -125,11 +141,16 @@ reversão comentada no fim.
 - Uma Edge Function do Supabase (decidido no passo 0), com cinco segredos: client id, client
   secret, certificado e chave (PEM em base64) e conta corrente. O certificado vai por
   `Deno.createHttpClient`.
-- Pega o token (escopo `extrato.read`), lê o extrato de **(última data importada − 3 dias)
-  até hoje** e grava com `on conflict do nothing`. A sobreposição de 3 dias pega lançamento que o
-  banco publica com atraso, sem duplicar.
+- Pega o token (escopo `extrato.read`), lê o extrato de **(última data importada − 7 dias)
+  até hoje** e grava com `on conflict do nothing`. A sobreposição pega lançamento que o banco
+  publica com atraso, sem duplicar. São 7 dias porque a data gravada é a de efetivação e o Inter
+  filtra pela data da transação, que vem até 3 dias antes (decisão de 17/12/2026, abaixo).
 - Lê o saldo e grava em `sincronizacoes_extrato`, com o número de linhas novas ou o erro.
 - Disparo: botão "Sincronizar agora" na tela (exige sessão) e uma vez por dia pelo `pg_cron`.
+  A verificação de JWT do Supabase fica desligada, porque o agendamento não tem sessão. A
+  própria função aceita uma sessão de gerente, conferida no Auth, ou o segredo de agendamento
+  (`EXTRATO_SEGREDO_AGENDAMENTO`, também guardado no Vault para o `pg_cron`). Sem nenhum dos
+  dois, devolve 401.
 - **Carga inicial**: de 01/01/2026 até hoje, pela própria API, em janelas de até 89 dias
   (4 chamadas para 2026). O passo 0 confirmou que a API alcança o começo do ano.
 
@@ -154,8 +175,11 @@ diferença.
   recebidas pela Rohan com o mesmo valor e `recebida_em` a até 5 dias; para saída, despesas com
   o mesmo valor e data a até 5 dias, e movimentos entre empresas do mesmo valor e data. Também
   é possível buscar a ordem pelo número.
-- Ao categorizar, se houver outros lançamentos sem explicação da mesma contraparte, oferecer
-  "Usar <categoria> nos outros N lançamentos de <contraparte>", com o total antes de confirmar.
+- Ao categorizar, se houver outros lançamentos sem explicação da mesma contraparte **e no mesmo
+  sentido** (saída com saída, entrada com entrada), oferecer "Usar <categoria> nos outros N
+  lançamentos de <contraparte>", com o total antes de confirmar. O sentido foi decidido em
+  17/12/2026: a mesma contraparte costuma ter categorias diferentes na ida e na volta (um
+  repasse que sai e um reembolso que entra).
   É o que torna viável categorizar 1.000 linhas por ano.
 
 **Resumo do mês** (cartão acima da lista): Receita da operação, Custos da operação, Resultado da
@@ -177,7 +201,7 @@ cartão responde a pergunta da retirada.
    despesa em entrada, movimento na direção errada. "Outros" sem justificativa também.
 6. Excluir a despesa, a ordem ou o movimento vinculado deixa a linha sem vínculo e mantém a
    categoria e a justificativa.
-7. "Usar nos outros N" muda só linhas sem categoria da mesma contraparte, e o N mostrado antes de
+7. "Usar nos outros N" muda só linhas sem categoria da mesma contraparte e do mesmo sentido, e o N mostrado antes de
    confirmar é o número de linhas alteradas.
 8. Em cada mês, a soma do resumo é a variação do saldo do mês, e "Sem explicação" é igual à soma
    das linhas sem categoria.
@@ -192,9 +216,14 @@ cartão responde a pergunta da retirada.
 
 1. Passo 0 e aprovação de onde a função mora.
 2. Rodar a 011. Ela é aditiva: nenhuma tela atual muda.
-3. Critérios 4 a 8 em SQL, dentro de `begin; … rollback;`.
+3. Critérios 4 a 8 em SQL, dentro de `begin; … rollback;`
+   (`docs/verificacoes/011-conciliacao-testes.sql`).
 4. Publicar a função com os segredos e rodar a carga inicial. Critérios 2 e 3.
-5. Push na `stable` com a tela. Critérios 9 a 12 em produção.
+5. Rodar a 012, que agenda a sincronização diária.
+6. Push na `stable` com a tela. Critérios 9 a 12 em produção.
+
+O passo a passo, com o SQL e os comandos prontos, está em
+`docs/verificacoes/011-conciliacao-deploy.md`.
 
 ## Riscos e reversão
 
@@ -202,7 +231,7 @@ cartão responde a pergunta da retirada.
 | --- | --- | --- |
 | Certificado vence (o do Inter tem validade) | Sincronização para | Erro visível na tela (critério 9) |
 | Segredo no bundle | Qualquer um lê o extrato da empresa | Só leitura de extrato na integração; critério 11 |
-| Lançamento publicado com atraso pelo banco | Linha faltando | Sobreposição de 3 dias; conferência de saldo |
+| Lançamento publicado com atraso pelo banco | Linha faltando | Sobreposição de 7 dias; conferência de saldo |
 | Categoria errada aplicada em massa | Resumo do mês errado | Total mostrado antes de confirmar; categoria pode ser trocada |
 
 **Reversão.** Web: revert do commit. Banco: script comentado no fim da 011, que remove a view,
@@ -233,7 +262,8 @@ escopo e dura 3600 s. As chamadas de banking exigem o cabeçalho `x-conta-corren
 certificado vale de 17/12/2026 a **17/12/2027**: é a data do risco "Certificado vence".
 
 **Onde a função mora** (pergunta 1): **Supabase Edge Function.** A etapa B publicou no projeto
-real uma função mínima (`supabase/functions/inter-prova/index.ts`), com os segredos do Inter em
+real uma função mínima (`supabase/functions/inter-prova/index.ts`, no commit 2a57a58; saiu do
+repositório quando a `sincronizar-extrato` ficou pronta), com os segredos do Inter em
 Edge Functions > Secrets, e testou dois jeitos de mandar o certificado de cliente:
 - `Deno.createHttpClient({ cert, key })` com `fetch`: token 200 e saldo 200. **Funciona.**
 - `node:https` com `cert`/`key`: o Inter recusou o token com 400, provavelmente porque o
@@ -281,6 +311,14 @@ de transação.
 Na linha: `idTransacao`, `dataInclusao` (com hora), `dataTransacao`, `dataEfetivacao`,
 `tipoTransacao`, `tipoOperacao` (`C`/`D`), `valor`, `titulo`, `descricao`, `numeroDocumento`.
 O `valor` vem como texto e sempre positivo: o sinal sai de `tipoOperacao`.
+
+**Qual data gravar** (decidido em 17/12/2026): a `dataEfetivacao`. Em 2026, 72 das 1.066
+linhas tinham `dataTransacao` diferente, sempre antes da efetivação e no máximo 3 dias; em 6
+delas o mês muda (boleto pago no fim de um mês e compensado no começo do outro). Só a
+efetivação faz o resumo de cada mês bater com a variação do saldo (critério 8). O filtro de
+período da API é pela `dataTransacao`, por isso a sobreposição da sincronização é de 7 dias.
+Nenhuma linha de 29 a 31/12/2025 tem efetivação em 2026, então o saldo de partida de
+31/12/2025 continua valendo.
 
 **O que isso mudou no resto da spec** (aplicado em 17/12/2026):
 - O risco "API sem identificador por lançamento" deixa de existir.

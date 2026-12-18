@@ -83,6 +83,9 @@ function App({ onSair }) {
     repassesPendentes,
     registrarRepasse,
     confirmarAliquotas,
+    // Spec 06 — conciliação bancária: só o contador do menu.
+    semExplicacao,
+    atualizarContadorConciliacao,
   } = useTransporteData();
 
   const [modal, setModal] = useState(null);
@@ -306,11 +309,14 @@ function App({ onSair }) {
     // `defaultOpen` só é lido na montagem; daí em diante o componente cuida do estado e
     // regrava o cookie a cada vez que o menu recolhe ou expande.
     <SidebarProvider defaultOpen={menuAbertoPorPadrao()}>
-      {/* O contador do item "Entre empresas" (spec 05) vem daqui, porque o menu fica fora
-          do Outlet e não enxerga o contexto das telas. */}
+      {/* Os contadores do menu (spec 05 e 06) vêm daqui, porque o menu fica fora do Outlet
+          e não enxerga o contexto das telas. */}
       <MenuLateral
         onSair={onSair}
-        contadores={{ "/financeiro/entre-empresas": repassesPendentes.length }}
+        contadores={{
+          "/financeiro/entre-empresas": repassesPendentes.length,
+          "/financeiro/conciliacao": semExplicacao,
+        }}
       />
 
       <SidebarInset>
@@ -366,6 +372,9 @@ function App({ onSair }) {
               repassesPendentes,
               registrarRepasse,
               confirmarAliquotas,
+              // Spec 06. A tela Conciliação carrega o próprio extrato; daqui ela recebe só
+              // como avisar o contador do menu depois de gravar.
+              atualizarContadorConciliacao,
             }}
           />
         </AreaConteudo>
