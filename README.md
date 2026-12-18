@@ -294,6 +294,10 @@ O lint acusa 4 erros pré-existentes, todos falsos positivos de configuração �
 - **A URL de uma Edge Function é o nome com que ela foi criada.** Renomear no painel não muda o
   endereço (a prova da spec 06 foi criada como `super-responder` e continuou nessa URL). Crie a
   função já com o nome `sincronizar-extrato`, que é o que a tela e a migration 012 chamam.
+- **O Netlify barra o build se o valor de uma variável de ambiente aparecer no repositório**
+  (secrets scanning), inclusive o de `VITE_SUPABASE_URL`, que é público. Em documentação,
+  escreva `https://<ref>.supabase.co`, nunca o endereço real. Aconteceu na publicação da
+  spec 06.
 - **A URL pública do serviço no Railway não está registrada em lugar nenhum.** Ela aparece na
   resposta do `getWebhookInfo` do Telegram e no painel. Sem ela não dá para bater no `/health`
   nem nos endpoints `/test`.

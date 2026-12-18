@@ -1,8 +1,13 @@
 # Spec 06: roteiro de publicação da Conciliação
 
 Passos na ordem. Cada um diz onde fazer e o que deve aparecer. O que é SQL vai no **SQL
-Editor** do Supabase (projeto `trkonltateqiurtxcuto`). Nenhum valor secreto entra neste
-arquivo nem no chat: os comandos copiam direto para a área de transferência.
+Editor** do Supabase. Nenhum valor secreto entra neste arquivo nem no chat: os comandos
+copiam direto para a área de transferência.
+
+Onde aparece `<ref>`, use o identificador do projeto: é o começo do endereço em
+`VITE_SUPABASE_URL` no `.env.local` (`https://<ref>.supabase.co`), e também aparece na URL do
+painel do Supabase. Ele não está escrito aqui de propósito: o Netlify barra o build quando o
+valor de uma variável de ambiente aparece num arquivo do repositório.
 
 Pastas citadas:
 - `~/Developer/conciliacao-bancaria/Inter_API-Chave_e_Certificado/`: o certificado, a chave e
@@ -56,7 +61,7 @@ openssl rand -hex 32 | tr -d '\n' | pbcopy                    # cole em EXTRATO_
 ```sql
 select vault.create_secret('<cole aqui>', 'extrato_segredo_agendamento');
 select vault.create_secret(
-  'https://trkonltateqiurtxcuto.supabase.co/functions/v1/sincronizar-extrato',
+  'https://<ref>.supabase.co/functions/v1/sincronizar-extrato',
   'extrato_url_funcao');
 ```
 
@@ -82,7 +87,7 @@ Teste sem sessão (critério 10, parte da função). No Terminal:
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" -X POST \
-  https://trkonltateqiurtxcuto.supabase.co/functions/v1/sincronizar-extrato
+  https://<ref>.supabase.co/functions/v1/sincronizar-extrato
 ```
 
 Esperado: **401**.
@@ -95,8 +100,8 @@ Console JavaScript) e cole:
 
 ```js
 (async () => {
-  const sessao = JSON.parse(localStorage.getItem('sb-trkonltateqiurtxcuto-auth-token'));
-  const r = await fetch('https://trkonltateqiurtxcuto.supabase.co/functions/v1/sincronizar-extrato', {
+  const sessao = JSON.parse(localStorage.getItem('sb-<ref>-auth-token'));
+  const r = await fetch('https://<ref>.supabase.co/functions/v1/sincronizar-extrato', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + sessao.access_token, 'Content-Type': 'application/json' },
     body: '{}',
@@ -161,7 +166,7 @@ Netlify publica a tela. Confira:
 CHAVE='<chave publishable>'
 for t in extrato_lancamentos categorias_financeiras sincronizacoes_extrato extrato_resumo_mensal extrato_conferencia; do
   printf '%s: ' $t
-  curl -s "https://trkonltateqiurtxcuto.supabase.co/rest/v1/$t?select=*&limit=1" -H "apikey: $CHAVE"
+  curl -s "https://<ref>.supabase.co/rest/v1/$t?select=*&limit=1" -H "apikey: $CHAVE"
   echo
 done
 ```
