@@ -24,6 +24,11 @@ dist-ssr
 src/senha.txt
 *.txt
 
+# Certificado e chave de integração bancária (Inter)
+*.crt
+*.key
+*.pem
+
 # Backups de dados gerados antes de migrations
 backup-*.json
 

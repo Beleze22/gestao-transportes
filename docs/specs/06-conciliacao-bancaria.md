@@ -226,4 +226,70 @@ as triggers e as três tabelas. Função: despublicar e revogar a integração n
 
 ## Resultado do passo 0
 
-(a preencher)
+Prova local feita em 17/12/2026 (etapa A), só de leitura: um script Node fora do repositório
+chamou a API do Inter com o certificado da integração. Foram 14 chamadas em duas rodadas, sem
+erro 429 com 7 s entre elas.
+
+**Integração.** Ela tem só o escopo de leitura de extrato e saldo, sem leitura de cobranças e
+sem permissão de pagamento ou Pix. O token pedido com `scope=extrato.read` voltou com esse
+escopo e dura 3600 s. As chamadas de banking exigem o cabeçalho `x-conta-corrente`. O
+certificado vale de 17/12/2026 a **17/12/2027**: é a data do risco "Certificado vence".
+
+**Onde a função mora** (pergunta 1): **Supabase Edge Function.** A etapa B publicou no projeto
+real uma função mínima (`supabase/functions/inter-prova/index.ts`), com os segredos do Inter em
+Edge Functions > Secrets, e testou dois jeitos de mandar o certificado de cliente:
+- `Deno.createHttpClient({ cert, key })` com `fetch`: token 200 e saldo 200. **Funciona.**
+- `node:https` com `cert`/`key`: o Inter recusou o token com 400, provavelmente porque o
+  runtime hospedado não envia o certificado por esse caminho. No Deno 2.9 local, o mesmo código
+  funciona. A função definitiva usa só `Deno.createHttpClient`.
+
+Ambiente: `supabase-edge-runtime-1.79.1`, compatível com o Deno 2.1.4. A verificação de JWT do
+Supabase ficou ligada e aceita o token de sessão da web: sem sessão a chamada volta 401, com
+sessão 200. Os segredos são `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CONTA`,
+`INTER_CERT_B64` e `INTER_KEY_B64`, os dois últimos em base64 numa linha. O plano grátis cabe
+com folga: 500 mil chamadas por mês, 150 s e 2 s de CPU por chamada.
+
+Ao publicar pelo editor do painel, o nome dado **na criação** vira a URL. Renomear depois muda
+só o nome exibido. A função de teste foi criada como `super-responder` e renomeada para
+`inter-prova`, e a URL continuou `/functions/v1/super-responder`.
+
+**Identificador** (pergunta 2): `GET /banking/v2/extrato/completo` traz `idTransacao` em todas
+as linhas, e ele é estável. Nas 101 linhas de um mês não houve repetição, e o mesmo lançamento
+voltou com o mesmo id em leituras repetidas e em janelas diferentes (uma janela de 4 dias dentro
+de uma de 31). O id é um texto em base64 de 56 caracteres. Decodificado, contém a conta e a data
+do lançamento, então trate-o como opaco. Ele vira `id_banco`; o hash e a "posição no dia" não
+são necessários. No mesmo mês, 2 linhas eram iguais em data, valor e descrição, e um hash
+teria juntado as duas.
+
+O `/banking/v2/extrato` simples não traz id nem detalhes. A sincronização usa só o
+`/extrato/completo`.
+
+**Período** (pergunta 3): o limite é de 89 dias entre `dataInicio` e `dataFim`. Com 90 dias a
+API recusa com "Período máximo entre as datas é de 90 dias". `tamanhoPagina=1000` é aceito, e
+89 dias deram 265 linhas, ou seja, uma página. A API alcança o começo do ano: a janela de 29/12/2025 a
+05/01/2026 voltou com linhas desde 29/12/2025. A carga inicial cabe em 4 chamadas, uma
+por trimestre, sem o PDF.
+
+**Contraparte e nosso número** (pergunta 4): vêm em `detalhes`, com campos que mudam pelo tipo
+de transação.
+
+| `tipoTransacao` / `tipoOperacao` | Contraparte | Documento | Outros campos úteis |
+| --- | --- | --- | --- |
+| `PIX` / `C` | `nomePagador` | `cpfCnpjPagador` | `endToEndId` |
+| `PIX` / `D` | `nomeRecebedor` | `cpfCnpjRecebedor` | `endToEndId`; `nomePagador` é a própria Rohan |
+| `PAGAMENTO` / `D` (boleto pago) | `nomeDestinatario` | `cpfCnpj` | `juros`, `multa`, `valorOriginal` |
+| `BOLETO_COBRANCA` / `C` (boleto recebido) | `nome` (o pagador) | `cpfCnpj` | `nossoNumero`, `seuNumero` |
+| `OUTROS` / `D` | não vem | não vem | sem `detalhes`; só `titulo` e `descricao` |
+
+Na linha: `idTransacao`, `dataInclusao` (com hora), `dataTransacao`, `dataEfetivacao`,
+`tipoTransacao`, `tipoOperacao` (`C`/`D`), `valor`, `titulo`, `descricao`, `numeroDocumento`.
+O `valor` vem como texto e sempre positivo: o sinal sai de `tipoOperacao`.
+
+**O que isso muda no resto da spec** (a decidir, nada foi alterado acima):
+- O risco "API sem identificador por lançamento" deixa de existir.
+- O pagador dos boletos já vem no extrato. O item "pagador dos boletos pela API de cobrança"
+  de "Depois desta spec" não é mais necessário, e a integração não precisa de leitura de
+  cobranças.
+- O plano B da carga inicial (PDF) não é mais necessário.
+- `seuNumero` dos boletos recebidos é um código digitado na emissão e não tem relação com a
+  ordem (confirmado em 17/12/2026). Não é gravado.
